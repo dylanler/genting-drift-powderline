@@ -1,0 +1,134 @@
+import { tyreWake } from './wake'
+import { hud } from './hud'
+import { Soundtrack } from './sound'
+import * as T from 'three'
+import { Drive, road, curve } from './route'
+import { vec, clamp, ease } from './mesh'
+import { buildCar } from './car'
+import { highway, climate } from './highway'
+import { mountains, film } from './atmosphere'
+import { skyway } from './cable'
+import { fieldOfView, frameSky } from './framing'
+
+const renderer = new T.WebGLRenderer({
+  canvas: document.querySelector('canvas')!,
+  powerPreference: 'high-performance',
+})
+const scene = new T.Scene()
+const cam = new T.PerspectiveCamera(52, 1, 0.08, 560)
+const sky = mountains(scene, cam, renderer)
+const roadView = highway(scene)
+const gondolas = skyway(scene)
+const car = buildCar()
+scene.add(car.group)
+const wake = tyreWake(scene, car.group)
+const fill = new T.HemisphereLight(0xaddfff, 0x43516d, 1.65)
+scene.add(fill)
+const moon = new T.DirectionalLight(0x9bdcff, 1.24)
+moon.position.set(0, 5, -5)
+scene.add(moon)
+const post = film(renderer, cam, scene)
+const drive = new Drive()
+const sound = new Soundtrack()
+const ui = hud(drive, sound)
+// Keep the HUD at native resolution and adjust only the HDR buffers after
+// sustained frame drops. Limit the upper end to one 4K frame per pass.
+let quality = 1,
+  slowFrames = 0,
+  fastFrames = 0
+let needDraw = true, lensSpeed = drive.speed
+function size() {
+  needDraw = true
+  const w = innerWidth,
+    h = innerHeight
+  cam.aspect = w / h
+  const ratio = Math.min(devicePixelRatio, 2, Math.sqrt(8294400 / (w * h)))
+  post.size(w, h, ratio * quality)
+}
+size()
+window.addEventListener('resize', size)
+let last = performance.now()
+function frame(ms: number) {
+  const dt = clamp((ms - last) * 0.001, 0, 0.08)
+  last = ms
+  if (drive.paused && !needDraw) {
+    sound.update(drive, climate.rain.value)
+    requestAnimationFrame(frame)
+    return
+  }
+  if (!drive.paused) {
+    slowFrames = dt > 0.036 ? slowFrames + 1 : Math.max(0, slowFrames - 1)
+    fastFrames = dt < 0.019 ? fastFrames + 1 : 0
+    if (slowFrames >= 36 && quality > 0.68) {
+      quality = Math.max(0.68, quality - 0.16)
+      slowFrames = 0
+      size()
+    } else if (fastFrames >= 240 && quality < 1) {
+      quality = Math.min(1, quality + 0.16)
+      fastFrames = 0
+      size()
+    }
+  }
+  const { camera, weather } = ui
+  climate.sun.value = ease(climate.sun.value, Number(weather === 2), 3, dt)
+  climate.rain.value = ease(climate.rain.value, Number(weather === 1), 3, dt)
+  const steps = Math.max(1, Math.ceil(dt * 90))
+  for (let i = 0; i < steps; i++) drive.tick(dt / steps, climate.rain.value)
+  ui.update()
+  sound.update(drive, climate.rain.value)
+  const d = drive.distance,
+    t = drive.elapsed
+  climate.time.value = t
+  const f = road(d)
+  const p = f.at(drive.offset)
+  car.group.position.copy(p)
+  car.update(drive, f.angle)
+  const sun = climate.sun.value
+  fill.color.setRGB(.4 + .75 * sun, .74 + .12 * sun, 1 - .32 * sun)
+  moon.color.setRGB(.33 + .85 * sun, .73 + .06 * sun, 1 - .5 * sun)
+  roadView(drive, p, f.angle)
+  wake(drive)
+  let scenery = road(d - 21).angle - 0.049 + Math.sin(d * 0.008) * 0.124
+  lensSpeed = ease(lensSpeed, drive.speed, 4, dt)
+  cam.fov = fieldOfView(lensSpeed, cam.aspect)
+  cam.updateProjectionMatrix()
+  const bend = clamp(curve(d) * 21, -0.17, 0.17)
+  let angle = f.angle - bend
+  let radius = cam.aspect < 1 ? 8.24 : 7.31,
+    height = 1.72,
+    pitch = 0.057
+  if (camera === 1) {
+    angle = f.angle + drive.slip
+    height = 0.86
+    radius = -2.18
+    pitch = 0.028
+  }
+  if (camera === 2) {
+    angle = f.angle + 0.55 * Math.sin(t * 0.41) - 0.31
+    radius = 12
+    height = 6 + Math.sin(t * 0.84)
+    pitch = -0.31
+  }
+  if (camera === 3) {
+    angle = f.angle + 0.57 * t - 0.49
+    radius = 5.81
+    height = 1.5 + Math.sin(t * 0.53) * 0.68
+    pitch = 0.064 + (1.56 - height) * 0.142
+  }
+  cam.position
+    .copy(p)
+    .add(vec(-Math.sin(angle) * radius, height - 0.064 * radius, Math.cos(angle) * radius))
+  cam.position.y += drive.hit * 0.057 * Math.sin(t * 49)
+  cam.rotation.set(pitch, -angle, drive.steer * -0.008, 'YXZ')
+  const framing = frameSky(cam.aspect, cam.fov, innerHeight, scenery - angle, pitch)
+  if (camera < 2) {
+    scenery = angle + framing.yaw
+    ui.avoidSpire(framing.spireX)
+  }
+  gondolas(f.at(), scenery, t, d)
+  sky(scenery, camera < 2 ? framing.verticalScale : 1)
+  post.draw(scenery, drive.hit)
+  needDraw = false
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
