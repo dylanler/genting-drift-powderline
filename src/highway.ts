@@ -423,10 +423,18 @@ function board(inside: boolean) {
 
 function marshalPosts(scene: T.Scene) {
   const bank = board(true), raise = board(false)
-  return roadParams.zones.value.map((zone) => {
+  return roadParams.zones.value.map((zone, index) => {
     const pair = new T.Group()
     const inner = bank.clone(), outer = raise.clone()
     pair.add(inner, outer)
+    const fading: { material: T.Material; opacity: number }[] = []
+    if (index === 0) pair.traverse(node => {
+      if (!(node instanceof T.Mesh || node instanceof T.Sprite)) return
+      const material = node.material = node.material.clone()
+      material.transparent = true
+      material.depthWrite = false
+      fading.push({ material, opacity: material.opacity })
+    })
     scene.add(pair)
     let placed: Gate | undefined
     return (gate: Gate | undefined, d: number) => {
@@ -441,7 +449,14 @@ function marshalPosts(scene: T.Scene) {
         }
         placed = gate
       }
-      zone.set(gate.at, gate.inside, clamp((138 - gate.at + d) / 42))
+      if (index === 0) {
+        const fade = .32 * clamp((gate.at - d + 9) / 13)
+        pair.visible = fade > 0
+        for (const f of fading) f.material.opacity = f.opacity * fade
+        zone.set(gate.at, gate.inside, fade * .4)
+      } else {
+        zone.set(gate.at, gate.inside, clamp((138 - gate.at + d) / 42))
+      }
     }
   })
 }

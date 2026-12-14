@@ -551,6 +551,11 @@ kbd {
 #choice.right {
   flex-direction: row-reverse;
 }
+#choice:not(.live) #range {
+  width: 6.8em;
+  font-size: .82em;
+  align-self: center;
+}
 #choice > * {
   padding: 7px 0;
   width: 65px;

@@ -349,7 +349,7 @@ export function hud(d: Drive, sound: Soundtrack) {
       $('#raise').classList.toggle('aligned', across <= -raiseEdge)
       setText('#raiseValue', 'Raise ×' + d.lines.raiseMultiplier)
       choice.classList.toggle('live', distance <= 0)
-      setText('#range', distance > 0 ? distance + ' M' : 'DRIFT')
+      setText('#range', distance > 0 ? 'Next ' + distance + ' m' : 'DRIFT')
     }
     const action = touch.matches ? 'Drift + steer' : 'Space + steer'
     const warning = d.speed > 10 && !d.hit && d.clearance < 1.15 && d.offset * d.lateral > 0
