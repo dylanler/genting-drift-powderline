@@ -142,13 +142,14 @@ export function film(renderer: T.WebGLRenderer, cam: T.PerspectiveCamera, scene:
       inverseProjection: { value: cam.projectionMatrixInverse },
       heading: { value: 0 },
       shake: { value: 0 },
+      rush: { value: 0 },
       eye: { value: vec() },
       lamp: { value: lamps },
     },
     vertexShader: flat,
     fragmentShader: `
       uniform sampler2D depthMap,sceneMap,bloom,noiseTex;
-      uniform float sun,rain,time,heading,shake;
+      uniform float sun,rain,time,heading,shake,rush;
       uniform mat4 inverseProjection,cameraMatrix;
       uniform vec3 eye,lamp[9];
       varying vec2 vUv;
@@ -231,6 +232,14 @@ export function film(renderer: T.WebGLRenderer, cam: T.PerspectiveCamera, scene:
         float vignette=smoothstep(.28,.72,length(vUv-.5));
         c*=1.-.55*vignette;
         c+=shake*vec3(.58,.012,.003)*vignette;
+        if(abs(rush)>.001){
+          // Short shutter streaks confined to the frame edges on a clean exit.
+          vec2 radial=vUv-vec2(.5,.53);
+          float angle=atan(radial.y,radial.x+.00001);
+          float grain=texture2D(noiseTex,vec2(angle*2.3,length(radial)*.18-time*.31)).b;
+          vec3 ink=rush>0.?vec3(.01,.84,1.):vec3(1.,.38,.03);
+          c+=ink*abs(rush)*vignette*(.15+smoothstep(.60,.82,grain)*.9);
+        }
         gl_FragColor=vec4(c,1.);
         #include <tonemapping_fragment>
         gl_FragColor.rgb=mix(vec3(dot(gl_FragColor.rgb,vec3(.23,.58,.19))),gl_FragColor.rgb,1.094);
@@ -249,12 +258,13 @@ export function film(renderer: T.WebGLRenderer, cam: T.PerspectiveCamera, scene:
       target.setSize(Math.round(w * dpr), Math.round(h * dpr))
       blur.setSize(Math.ceil((w * dpr) / 3), Math.ceil((h * dpr) / 3))
     },
-    draw(heading: number, shake: number) {
+    draw(heading: number, shake: number, rush: number) {
       renderer.setRenderTarget(target)
       renderer.render(scene, cam)
       final.uniforms.eye.value.copy(cam.position)
       final.uniforms.heading.value = heading
       final.uniforms.shake.value = shake
+      final.uniforms.rush.value = rush
       quad.material = bright
       renderer.setRenderTarget(blur)
       renderer.render(screen, cam)

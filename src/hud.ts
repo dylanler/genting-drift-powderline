@@ -4,6 +4,7 @@ import '@fontsource-variable/space-grotesk'
 import './style.css'
 import { Drive, locations, road } from './route'
 import { Soundtrack } from './sound'
+import { bankEdge, halfZone, raiseEdge } from './lines'
 
 const lines: Record<string, string> = {
   mist: '<path d="M4 15a5 5 0 0 1 2-9 6 6 0 0 1 11.3 2.1A4 4 0 0 1 20 15M7 14h10M3 18h18M7 22h9"/>',
@@ -50,6 +51,7 @@ function list(id: string, text: string) {
 
 export function hud(d: Drive, sound: Soundtrack) {
   const app = $('#hud')
+  const touch = matchMedia('(pointer: coarse)')
   app.innerHTML = `
     <div class="brand"><div class="name"><b></b><h1>GENTING DRIFT</h1></div><div class="edition">AWANA MIDNIGHT</div></div>
     <nav>
@@ -57,6 +59,14 @@ export function hud(d: Drive, sound: Soundtrack) {
       <button id="sound" class="glass square" title="Toggle sound (M)" aria-label="Toggle sound"></button>
       <button id="pause" class="glass square" title="Pause (Esc)" aria-label="Pause">${icon('pause')}</button>
     </nav>
+    <div id="invite">${touch.matches ? 'Switch off cruise to drift' : 'Press W to take the wheel'}</div>
+    <section id="pace" hidden>
+      <div id="choice">
+        <span id="bank">Bank</span><strong id="range"></strong><span id="raise">Raise</span>
+      </div>
+      <div id="cue"></div>
+      <div id="call" hidden></div>
+    </section>
     <section id="location">
       <div class="map">
         <svg viewBox="0 0 222 143">
@@ -82,6 +92,7 @@ export function hud(d: Drive, sound: Soundtrack) {
       <button id="help">${icon('key')}Controls</button>
     </div>
     <section id="telemetry">
+      <div id="points"></div>
       <div id="combo">${icon('drift')}DRIFT <b id="multiplier"></b></div>
       <div class="speed"><span id="kmh"></span><div class="unit"><b id="gear"></b>KM/H</div></div>
       <div id="tach">${'<i></i>'.repeat(28)}</div>
@@ -153,7 +164,8 @@ export function hud(d: Drive, sound: Soundtrack) {
     if (hidden) reveal()
     open = ''
     d.paused = !!view
-    d.keys.clear()
+    d.releaseControls()
+    sound.sync(d)
     $('#overlay').hidden = !view
     menus()
     if (!view) {
@@ -182,15 +194,20 @@ export function hud(d: Drive, sound: Soundtrack) {
       ${end ? '' : `<button aria-label="Close" id="close">${icon('close')}</button>`}
       ${
         controls
-          ? `<p>${matchMedia('(pointer: coarse)').matches ? 'Turn off Auto-Cruise to reveal touch controls. Hold Drift while steering through a bend.' : 'Use any driving key to take the wheel. Hold the handbrake as you steer through a bend to build a drift combo.'}</p>${instructions}`
+          ? `<p>${touch.matches ? 'Switch off Auto-Cruise. Hold Drift and steer' : 'Press W to drive. Hold Space and steer'} through a lit strip at 36 km/h or more. Skim the rail and steer clear for a close call.</p>
+            <p><b class="mint">Bank</b> inside to cash in. <b class="gold">Raise</b> outside to add 2× the line value, up to 6× on a streak. A miss, crash or Auto-Cruise loses the pot. The summit banks it.</p>${instructions}`
           : `<p>${end ? 'Summit reached' : locations[d.area]} · ${d.altitude.toLocaleString('en-US')} m</p>
-        <div class="keyrow">Drift score<strong>${Math.round(d.score).toLocaleString('en-US')}</strong></div><div class="keyrow">Best combo<strong>×${d.best.toFixed(1)}</strong></div>`
+        <div class="keyrow">Drift score<strong>${Math.round(d.score).toLocaleString('en-US')}</strong></div><div class="keyrow">Best combo<strong>×${d.best.toFixed(1)}</strong></div>
+        <div class="keyrow">Lines cleared<strong>${d.lines.cleared}</strong></div>
+        <div class="keyrow">Longest raise streak<strong>${d.lines.bestChain}</strong></div>
+        <div class="keyrow">Close calls<strong>${d.lines.saves}</strong></div>`
       }
       <div class="actions">${end ? '' : '<button id="resume">Resume</button>'}${controls ? '' : '<button id="restart">Restart drive</button>'}</div>`
     if (!end) $('#close').onclick = $('#resume').onclick = () => dialog()
     if (!controls)
       $('#restart').onclick = () => {
         Object.assign(d, new Drive())
+        sound.restart()
         cam = 0
         lastMap = -100
         dialog()
@@ -210,26 +227,18 @@ export function hud(d: Drive, sound: Soundtrack) {
   ]
   function auto() {
     if (d.auto) d.takeOver()
-    else {
-      d.auto = true
-      d.keys.clear()
-    }
+    else d.cruise()
   }
   $('#help').onclick = () => dialog('controls')
   $('#pause').onclick = () => dialog(d.paused ? '' : 'pause')
   $('#sound').onclick = () => {
-    sound.toggle()
+    sound.toggle(d)
     menus()
   }
   $('#auto').onclick = auto
   $('#show').onclick = reveal
   $('#overlay').onclick = (e) => {
     if (e.target === $('#overlay') && !d.summit) dialog()
-  }
-  function press(code: string) {
-    if (d.paused || d.summit) return
-    d.takeOver()
-    d.keys.add(code)
   }
   window.addEventListener('keydown', (e) => {
     if (d.summit || e.ctrlKey || e.altKey || e.metaKey) return
@@ -253,21 +262,25 @@ export function hud(d: Drive, sound: Soundtrack) {
     else if (k === 'KeyV') weather = (weather + 1) % 3
     else if (k === 'KeyX') auto()
     else if (k === 'KeyH') reveal()
-    else if (k === 'KeyM') sound.toggle()
+    else if (k === 'KeyM') sound.toggle(d)
     else if (driveKeys.includes(k)) {
-      press(k)
+      d.press(k)
       return
     } else return
     open = ''
     menus()
   })
   window.addEventListener('keyup', (e) => d.keys.delete(e.code))
-  window.addEventListener('blur', () => d.keys.clear())
+  window.addEventListener('blur', () => d.releaseControls())
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && !d.paused && !d.summit) dialog('pause')
+    sound.sync(d)
+  })
   document.querySelectorAll<HTMLButtonElement>('[data-key]').forEach((b) => {
     b.onpointerdown = (e) => {
       e.preventDefault()
       b.setPointerCapture(e.pointerId)
-      press(b.dataset.key!)
+      d.press(b.dataset.key!)
     }
     b.onlostpointercapture = () => d.keys.delete(b.dataset.key!)
     b.oncontextmenu = (e) => e.preventDefault()
@@ -298,6 +311,51 @@ export function hud(d: Drive, sound: Soundtrack) {
   const setText = (s: string, value: string) => {
     if ($(s).textContent !== value) $(s).textContent = value
   }
+  const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
+  const pace = $('#pace'), choice = $('#choice'), result = $('#call')
+  function paceNotes() {
+    $('#invite').hidden = !d.auto || d.elapsed > 12
+    pace.hidden = d.auto || !!open
+    if (pace.hidden) return
+    const { next, pot, call } = d.lines
+    setText('#points', number.format(d.score) + ' PTS')
+    choice.hidden = !next
+    if (next) {
+      const distance = Math.ceil(next.at - halfZone - d.distance)
+      const across = d.offset * next.inside
+      choice.classList.toggle('right', next.inside > 0)
+      $('#bank').classList.toggle('aligned', across >= bankEdge)
+      $('#raise').classList.toggle('aligned', across <= -raiseEdge)
+      setText('#raise', 'Raise ×' + d.lines.raiseMultiplier)
+      choice.classList.toggle('live', distance <= 0)
+      setText('#range', distance > 0 ? distance + ' M' : 'DRIFT')
+    }
+    const action = touch.matches ? 'Drift + steer' : 'Space + steer'
+    const warning = d.speed > 10 && !d.hit && d.clearance < 1.15 && d.offset * d.lateral > 0
+    const target = d.lines.brakingCue(d)
+    let cue = next ? action : 'Summit ahead'
+    if (d.speed < 10) cue = 'Reach 36 km/h'
+    if (target) cue = 'Brake to ' + target + ' km/h'
+    if (warning) cue = d.offset < 0 ? 'Steer right ›' : '‹ Steer left'
+    $('#cue').classList.toggle('gold', warning || !!target)
+    setText('#cue', pot ? cue + '  ·  ' + number.format(pot) + ' at risk' : cue)
+    const age = call ? d.elapsed - call.time : Infinity
+    result.hidden = age >= 1.35
+    if (!call || result.hidden) return
+    const value = number.format(call.amount)
+    const lost = call.amount ? '  −' + value : ''
+    const messages = {
+      bank: 'Banked  +' + value,
+      raise: 'Raised to ' + value,
+      close: 'Close call  +' + value,
+      hit: 'Rail hit' + lost,
+      miss: 'Line missed' + lost,
+    }
+    setText('#call', messages[call.kind])
+    result.className = call.kind
+    result.style.opacity = String(Math.min(1, (1.35 - age) * 4))
+    result.style.setProperty('--entry', String(Math.max(0, 1 - age * 5) ** 2))
+  }
   return {
     get camera() {
       return cam
@@ -319,6 +377,7 @@ export function hud(d: Drive, sound: Soundtrack) {
     update() {
       if (d.summit && !d.paused) dialog('summit')
       app.classList.toggle('manual', !d.auto)
+      paceNotes()
       $('#auto').setAttribute('aria-checked', String(d.auto))
       setText('#kmh', String(Math.round(d.speed * 3.6)))
       setText('#gear', d.gear)

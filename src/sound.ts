@@ -1,28 +1,45 @@
-import { Drive } from './route'
+import type { Drive } from './route.ts'
+import { Clips } from './clips.ts'
 
 export class Soundtrack {
   private ctx?: AudioContext
-  private volume?: GainNode
+  private clips?: Clips
+  private resetEffects?: () => void
+  private playing = false
+  private lastCall?: Drive['lines']['call']
+  private accent?: (event: NonNullable<Drive['lines']['call']>) => void
   private mix?: (drive: Drive, rain: number) => void
   enabled = false
-  toggle() {
+  toggle(drive: Drive) {
     if (!this.ctx) this.create()
-    void this.ctx?.resume()
     this.enabled = !this.enabled
+    this.sync(drive)
+  }
+  sync(drive: Drive) {
+    if (!this.ctx) return
+    this.playing = this.enabled && !drive.paused && !drive.summit && !document.hidden
+    if (this.playing) void this.ctx.resume()
+    else void this.ctx.suspend()
+  }
+  restart() {
+    this.clips?.restart()
+    this.resetEffects?.()
+    this.lastCall = undefined
   }
   update(drive: Drive, rain: number) {
-    if (!this.ctx || !this.volume) return
-    this.volume.gain.setTargetAtTime(
-      this.enabled && !drive.paused && !drive.summit ? 0.51 : 0,
-      this.ctx.currentTime,
-      0.053,
-    )
-    if (this.enabled) this.mix?.(drive, rain)
+    const event = drive.lines.call
+    const fresh = event && event !== this.lastCall
+    this.lastCall = event
+    if (!this.playing) return
+    if (fresh) this.accent?.(event)
+    this.clips?.update(!!fresh && event.kind !== 'miss' && event.kind !== 'hit')
+    this.mix?.(drive, rain)
   }
   private create() {
     const ctx = (this.ctx = new AudioContext())
-    const master = (this.volume = ctx.createGain())
-    master.gain.value = 0
+    const master = ctx.createGain()
+    master.gain.value = .51
+    this.clips = new Clips(ctx, master)
     const limit = ctx.createDynamicsCompressor()
     master.connect(limit).connect(ctx.destination)
     function level(n: number, dest: AudioNode = master) {
@@ -71,6 +88,59 @@ export class Soundtrack {
     const blow = level(0),
       valve = filter('bandpass', 3600, 1.8, blow)
     noise(valve)
+    // Air pressure at the nearest rail gives an audible cue to countersteer.
+    const railPan = ctx.createStereoPanner()
+    railPan.connect(master)
+    const rush = level(0, railPan)
+    noise(filter('bandpass', 530, .65, rush))
+    let accents = level(1)
+    this.resetEffects = () => {
+      // A restart can happen in the middle of a suspended crash or chime.
+      accents.disconnect()
+      accents = level(1)
+      rush.gain.cancelScheduledValues(ctx.currentTime)
+      rush.gain.value = 0
+      squeal.gain.cancelScheduledValues(ctx.currentTime)
+      squeal.gain.value = 0
+    }
+    this.accent = ({ kind, side }) => {
+      const t = ctx.currentTime
+      const pan = ctx.createStereoPanner()
+      pan.pan.value = side * .58
+      pan.pan.linearRampToValueAtTime(0, t + .34)
+      pan.connect(accents)
+      function ping(hz: number, delay: number, power: number, end = hz) {
+        const start = t + delay
+        const envelope = level(0, pan)
+        const ring = osc('sine', hz, envelope, start)
+        ring.frequency.exponentialRampToValueAtTime(end, start + .18)
+        envelope.gain.setValueAtTime(0, start)
+        envelope.gain.linearRampToValueAtTime(power, start + .007)
+        envelope.gain.exponentialRampToValueAtTime(.0001, start + .58)
+        ring.stop(start + .6)
+      }
+      if (kind === 'hit') {
+        ping(174, 0, .82, 38)
+        ping(812, .02, .17, 154)
+        const impact = level(.83, pan)
+        const scrape = ctx.createBufferSource()
+        scrape.buffer = buffer
+        scrape.connect(filter('lowpass', 2100, .8, impact))
+        impact.gain.exponentialRampToValueAtTime(.0001, t + .4)
+        scrape.start(t, 0, .41)
+      } else if (kind === 'miss') {
+        ping(330, 0, .18, 165)
+      } else if (kind === 'close') {
+        ping(415, 0, .21, 1245)
+        ping(830, .09, .15, 1660)
+      } else {
+        const notes = kind === 'bank' ? [587, 880, 1175] : [440, 659]
+        notes.forEach((hz, i) => {
+          ping(hz, i * .075, .29)
+          ping(hz * 2.03, i * .075, .055)
+        })
+      }
+    }
     const delay = ctx.createDelay()
     delay.delayTime.value = 0.442
     delay.connect(level(0.29, delay))
@@ -107,7 +177,7 @@ export class Soundtrack {
     }
     // Schedule each bar on the audio clock so the pad stays in time during a slow frame.
     setInterval(() => {
-      if (!this.enabled || ctx.state !== 'running') return
+      if (!this.playing || !this.clips?.fallback || ctx.state !== 'running') return
       if (start < ctx.currentTime) start = ctx.currentTime + 0.04
       while (start < ctx.currentTime + 1.8) {
         const chord = changes[bar % changes.length]
@@ -143,6 +213,8 @@ export class Soundtrack {
       set(engine.frequency, rpm * 3.66)
       set(motor.gain, d.gas ? 0.138 : 0.079)
       set(wind.gain, 0.14 + d.speed * 0.014)
+      set(railPan.pan, Math.sign(d.offset) * .84)
+      set(rush.gain, d.auto || d.hit ? 0 : Math.max(0, 1.45 - d.clearance) * d.speed * .014)
       set(rain.gain, 0.044 + r * 0.61)
       set(squeal.gain, d.drift * 0.57)
       set(rub.frequency, 890 + d.drift * 449 + Math.sin(t * 18) * 128)

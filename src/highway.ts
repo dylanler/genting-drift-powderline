@@ -1,7 +1,8 @@
 import * as T from 'three'
 import { forest } from './forest'
-import { batchProps, basic, box, mesh, rod, tex, vec } from './mesh'
+import { batchProps, basic, box, clamp, glow, mesh, rod, tex, vec } from './mesh'
 import { Drive, road, curve } from './route'
+import { bankEdge, halfZone, raiseEdge, type Gate } from './lines'
 
 export const textureLoader = new T.TextureLoader()
 export const surface = textureLoader.load('/surface.png')
@@ -19,6 +20,7 @@ const roadParams = {
   car: { value: new T.Vector4() },
   lamp: { value: lamps },
   brake: { value: 0 },
+  zones: { value: [vec(), vec()] },
 }
 const highwayMaterial = new T.ShaderMaterial({
   uniforms: roadParams,
@@ -36,6 +38,7 @@ const highwayMaterial = new T.ShaderMaterial({
     uniform sampler2D noiseTex;
     uniform vec4 car;
     uniform vec3 lamp[9];
+    uniform vec3 zones[2];
     uniform float brake,sun,time,rain;
     float sq(float a){return a*a;}
     float band(float a,float w){float f=max(.001,fwidth(a)*.6);return 1.-smoothstep(w-f,w+f,abs(a));}
@@ -115,6 +118,28 @@ const highwayMaterial = new T.ShaderMaterial({
       float grit=texture2D(noiseTex,uv*.89).r-.5;
       col*=max(.23,.92+noise*.91+grit*.52);
       col*=1.-.38*smoothstep(5.6,6.5,side);
+      // Reflective timing strips follow the road UVs, including on hairpins.
+      // A solid mint perimeter and a hatched amber one match the scoring bounds.
+      for(int i=0;i<2;i++){
+        vec3 zone=zones[i];
+        float along=st.y-zone.x;
+        if(zone.z<=0. || abs(along)>18.) continue;
+        bool inside=st.x*zone.y>0.;
+        float edge=inside?${bankEdge}:${raiseEdge};
+        float width=5.28-edge;
+        float x=side-edge;
+        vec3 tint=inside?vec3(.018,1.,.77):vec3(1.,.36,.028);
+        float boxMask=band(x-width*.5,width*.5)*band(along,${halfZone}.);
+        float line=band(abs(x-width*.5)-width*.5,.066)*band(along,${halfZone}.);
+        float threshold=band(abs(along)-${halfZone}.,.18)*band(x-width*.5,width*.5);
+        float hatching=band(mod(along+x*.83,1.5)-.75,.26);
+        float wave=pow(.5+.5*cos(along*1.15-time*5.),4.);
+        float chevron=band(mod(along+abs(x-width*.5)*.93+2.,5.)-2.5,.27);
+        float ink=line+threshold+boxMask*(.045+.34*chevron+wave*.12);
+        if(!inside) ink+=boxMask*hatching*.19;
+        float spill=exp(-abs(side-5.68+noise*.32)*2.3-abs(along)*.21);
+        col+=tint*zone.z*(ink*(1.04+grit*.63)+spill*(.48+puddle+noise)*1.6);
+      }
       gl_FragColor=vec4(col,1.);
     }`,
 })
@@ -342,7 +367,68 @@ function chunk(n: number) {
   batchProps(g)
   return g
 }
+// Two reusable pairs of marshal boards. Keep the exiting pair in the orbit
+// camera while the next one comes out of the fog.
+function board(inside: boolean) {
+  const g = new T.Group()
+  const color = inside ? '#38ffdb' : '#ffac31'
+  const neon = basic(color, 5)
+  box(g, dark, 0, 1.65, 0, .21, 3.3, .2)
+  box(g, neon, 0, 1.67, .11, .108, 3.16, .06)
+  const face = tex(512, 256, (ctx) => {
+    ctx.fillStyle = '#061521'
+    ctx.fillRect(0, 0, 512, 256)
+    ctx.strokeStyle = color
+    ctx.lineWidth = 11
+    ctx.strokeRect(6, 6, 500, 244)
+    ctx.fillStyle = color
+    ctx.textAlign = 'center'
+    ctx.font = 'italic 900 129px sans-serif'
+    ctx.fillText(inside ? 'BANK' : 'RAISE', 248, 148, 445)
+    ctx.font = 'bold 47px sans-serif'
+    ctx.fillText(inside ? 'DALAM' : 'LUAR', 256, 217)
+    for (const x of [25, 345]) {
+      ctx.save()
+      ctx.translate(x, 180)
+      ctx.transform(1, 0, -.38, 1, 16, 0)
+      if (inside) ctx.fillRect(0, 0, 127, 31)
+      else for (let i = 0; i < 4; i++) ctx.fillRect(i * 34, 0, 22, 31)
+      ctx.restore()
+    }
+  })
+  const sign = new T.MeshBasicMaterial({ map: face, side: T.DoubleSide })
+  mesh(g, plane, sign, 0, 2.68, .165).scale.set(2.4, 1.2, 1)
+  glow(g, color, 0, 1.52, .23, 2.3, 4.8, .74)
+  return g
+}
+
+function marshalPosts(scene: T.Scene) {
+  const bank = board(true), raise = board(false)
+  return roadParams.zones.value.map((zone) => {
+    const pair = new T.Group()
+    const inner = bank.clone(), outer = raise.clone()
+    pair.add(inner, outer)
+    scene.add(pair)
+    let placed: Gate | undefined
+    return (gate: Gate | undefined, d: number) => {
+      pair.visible = !!gate && gate.at - d < 143 && gate.at - d > -32
+      zone.z = 0
+      if (!pair.visible || !gate) return
+      if (gate !== placed) {
+        const f = road(gate.at)
+        for (const [post, side] of [[inner, gate.inside], [outer, -gate.inside]] as const) {
+          post.position.copy(f.at(side * 6.04))
+          post.rotation.y = -f.angle - .26 * side
+        }
+        placed = gate
+      }
+      zone.set(gate.at, gate.inside, clamp((138 - gate.at + d) / 42))
+    }
+  })
+}
+
 export function highway(scene: T.Scene) {
+  const [exit, entry] = marshalPosts(scene)
   const localLights = [-1, 0, 1].map(() => {
     const source = new T.PointLight(0xffaa66, 116, 32, 2)
     scene.add(source)
@@ -351,6 +437,8 @@ export function highway(scene: T.Scene) {
   const chunks = new Map<number, T.Group>()
   let last = -99
   return (state: Drive, position: T.Vector3, angle: number) => {
+    exit(state.auto ? undefined : state.lines.gates[state.lines.index - 1], state.distance)
+    entry(state.auto ? undefined : state.lines.next, state.distance)
     const current = Math.floor(state.distance / 48)
     if (current !== last) {
       last = current

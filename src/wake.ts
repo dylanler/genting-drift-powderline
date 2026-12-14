@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { climate } from './highway'
-import { Drive } from './route'
+import { Drive, road } from './route'
 import { mesh, vec, clamp } from './mesh'
 
 // Rear LEDs leave a short, shutter-length trace along their actual path.
@@ -134,12 +134,61 @@ function spray(scene: T.Scene) {
   }
 }
 
+// A single fan of hot filings at the actual rail. The particles inherit part
+// of the car's velocity, then drop onto the sloping tarmac behind it.
+function railSparks(scene: T.Scene) {
+  const count = 46
+  const geometry = new T.BufferGeometry()
+  const points = new T.BufferAttribute(new Float32Array(count * 6), 3)
+  geometry.setAttribute('position', points.setUsage(T.DynamicDrawUsage))
+  const material = new T.LineBasicMaterial({
+    color: new T.Color(6, 1.8, .21),
+    transparent: true,
+    depthWrite: false,
+    blending: T.AdditiveBlending,
+  })
+  const sparks = new T.LineSegments(geometry, material)
+  sparks.frustumCulled = false
+  scene.add(sparks)
+  let impact: Drive['lines']['call']
+  let origin = 0, speed = 0
+  return (d: Drive) => {
+    const call = d.lines.call
+    sparks.visible = false
+    if (call?.kind !== 'hit') return
+    const age = d.elapsed - call.time
+    if (age > .42) return
+    if (impact !== call) {
+      impact = call
+      origin = d.distance - d.speed * age
+      speed = d.speed
+    }
+    sparks.visible = true
+    material.opacity = (1 - age / .42) * clamp(speed / 14)
+    for (let i = 0; i < count; i++) {
+      const t = Math.max(0, age - (i % 12) * .007)
+      const forward = speed * (.36 + (i * .39) % .68)
+      const inward = .7 + (i * 2.21) % 6
+      const upward = (i * 3.17) % 7 - 2
+      for (let j = 0; j < 2; j++) {
+        const s = Math.max(0, t - j * .021)
+        const height = Math.max(.025, .58 + s * (upward - 11 * s))
+        const p = road(origin + forward * s).at(call.side * (6.05 - inward * s), height)
+        points.setXYZ(i * 2 + j, p.x, p.y, p.z)
+      }
+    }
+    points.needsUpdate = true
+  }
+}
+
 export function tyreWake(scene: T.Scene, car: T.Group) {
   const streams = [-1, 1].map((sign) => ({ sign, last: vec(), light: lightTrail(scene) }))
   const mist = spray(scene)
+  const sparks = railSparks(scene)
   let distance = 0, time = -1, carry = 0
   return (d: Drive) => {
     car.updateMatrixWorld()
+    sparks(d)
     const dt = d.elapsed - time
     const reset = dt < 0 || dt > .1
     const travelled = reset ? 0 : d.distance - distance

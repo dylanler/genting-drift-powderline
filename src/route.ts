@@ -1,6 +1,8 @@
 import { vec, clamp, ease } from './math.ts'
+import { Lines, type Gate } from './lines.ts'
 
 const climb = 0.064
+const slideForce = 0.17
 export const length = 1160 / climb
 // Heading integration in metres keeps the tyre contact frame and the road in sync.
 const points = [{ x: 0, z: 0, angle: 0 }]
@@ -26,9 +28,22 @@ const turns = [
   [109, 0.023],
   [166, -0.011],
 ]
+const gates: Gate[] = []
 let i = 0
 for (let segment = 0; i < length + 1100; segment++) {
   const [span, k] = turns[segment % turns.length]
+  // Place the lines past the curvature transition. The long sweeper has
+  // multiple clipping points so the opening teaches both lines in seconds.
+  if (Math.abs(k) >= 0.005) {
+    const clips = span > 300 ? [106, 202, 298, 385] : [Math.round(span * 0.61)]
+    for (const clip of clips) {
+      const at = i + clip - 220
+      if (at <= 40 || at >= length - 24) continue
+      // Leave about a third of the handbrake's steering authority in reserve.
+      const targetSpeed = Math.sqrt(5.4 / (slideForce * Math.abs(k)))
+      gates.push({ at, inside: Math.sign(k), turnIn: i - 220 + 25, targetSpeed })
+    }
+  }
   const last = turns[(segment + turns.length - 1) % turns.length][1]
   for (let j = 0; j < span; j++, i++) {
     const cur = points[i]
@@ -77,6 +92,11 @@ export class Drive {
   summit = false
   hit = 0
   keys = new Set<string>()
+  lines = new Lines(gates)
+  private flickUntil = 0
+  get clearance() {
+    return 5.02 - Math.abs(this.slip) * 0.8 - Math.abs(this.offset)
+  }
   get altitude() {
     return Math.min(1760, 600 + Math.round(this.distance * climb))
   }
@@ -95,12 +115,28 @@ export class Drive {
     if (this.auto) {
       this.auto = false
       this.lateral = 0
+      this.steer = 0
     }
   }
-  tick(dt: number, wet: number) {
+  press(code: string) {
     if (this.paused || this.summit) return
+    this.takeOver()
+    this.keys.add(code)
+    if (code === 'Space') this.flickUntil = this.elapsed + 0.16
+  }
+  releaseControls() {
+    this.keys.clear()
+    this.flickUntil = 0
+  }
+  cruise() {
+    this.auto = true
+    this.releaseControls()
+    this.lines.resetRisk()
+  }
+  tick(dt: number, wet: number) {
+    if (this.paused || this.summit || dt <= 0) return
     const k = this.keys
-    const hand = k.has('Space')
+    const hand = k.has('Space') || this.elapsed < this.flickUntil
     this.hit = Math.max(0, this.hit - dt)
     const bend = curve(this.distance),
       next = curve(this.distance + 42)
@@ -126,7 +162,7 @@ export class Drive {
         57,
       )
       const lateralGoal =
-        (this.steer * (hand ? 8 : 6) - bend * this.speed * this.speed * (hand ? 0.17 : 0.093)) *
+        (this.steer * (hand ? 8 : 6) - bend * this.speed * this.speed * (hand ? slideForce : 0.093)) *
         clamp(this.speed / 6)
       this.lateral = ease(this.lateral, lateralGoal, hand ? 2.6 : 6.3 - wet * 1.9, dt)
       this.offset += this.lateral * dt
@@ -134,13 +170,13 @@ export class Drive {
         (this.steer * (hand ? 0.72 : 0.185) + bend * this.speed * (hand ? 0.98 : 0.25)) *
         clamp(this.speed / 7)
       this.slip = ease(this.slip, clamp(yaw, -0.83, 0.83), hand ? 5.8 : 4.6, dt)
-      const limit = 5.02 - Math.abs(this.slip) * 0.8
-      if (Math.abs(this.offset) > limit) {
-        this.offset = Math.sign(this.offset) * limit
+      if (this.clearance < 0) {
+        this.offset += Math.sign(this.offset) * this.clearance
         if (this.hit === 0) {
           this.speed *= 0.72
           this.hit = 0.65
           this.combo = 1
+          this.lines.impact(this)
           this.lateral *= -0.6
         } else this.lateral = 0
       }
@@ -154,7 +190,10 @@ export class Drive {
     } else this.combo = Math.max(1, this.combo - 0.36 * dt)
     this.distance = Math.min(length, this.distance + dt * this.speed)
     this.elapsed += dt
+    this.lines.tick(this, hand)
     if (this.distance === length) {
+      this.score += this.lines.pot
+      this.lines.pot = 0
       this.summit = true
       this.keys.clear()
     }

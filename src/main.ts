@@ -36,7 +36,7 @@ const ui = hud(drive, sound)
 let quality = 1,
   slowFrames = 0,
   fastFrames = 0
-let needDraw = true, lensSpeed = drive.speed
+let needDraw = true, lensSpeed = drive.speed, chaseLead = 1
 function size() {
   needDraw = true
   const w = innerWidth,
@@ -48,6 +48,8 @@ function size() {
 size()
 window.addEventListener('resize', size)
 let last = performance.now()
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+document.addEventListener('visibilitychange', () => { last = performance.now() })
 function frame(ms: number) {
   const dt = clamp((ms - last) * 0.001, 0, 0.08)
   last = ms
@@ -90,13 +92,22 @@ function frame(ms: number) {
   wake(drive)
   let scenery = road(d - 21).angle - 0.049 + Math.sin(d * 0.008) * 0.124
   lensSpeed = ease(lensSpeed, drive.speed, 4, dt)
-  cam.fov = fieldOfView(lensSpeed, cam.aspect)
+  const call = drive.lines.call
+  const clean = call && call.kind !== 'hit' && call.kind !== 'miss'
+  const phase = clean ? clamp((t - call.time) / .61) : 0
+  const punch = reducedMotion.matches ? 0 : Math.sin(Math.PI * phase) * (1 - phase) * 1.6
+  cam.fov = fieldOfView(lensSpeed, cam.aspect) + punch * 3.6
   cam.updateProjectionMatrix()
   const bend = clamp(curve(d) * 21, -0.17, 0.17)
-  let angle = f.angle - bend
+  chaseLead = ease(chaseLead, drive.auto ? 1 : .35, 5, dt)
+  let angle = f.angle - bend * chaseLead
   let radius = cam.aspect < 1 ? 8.24 : 7.31,
     height = 1.72,
     pitch = 0.057
+  if (camera === 0 && cam.aspect < .62 && !drive.auto) {
+    radius += Math.abs(drive.slip) * 1.35
+    pitch -= .069 * clamp((760 - innerHeight) / 180)
+  }
   if (camera === 1) {
     angle = f.angle + drive.slip
     height = 0.86
@@ -127,7 +138,7 @@ function frame(ms: number) {
   }
   gondolas(f.at(), scenery, t, d)
   sky(scenery, camera < 2 ? framing.verticalScale : 1)
-  post.draw(scenery, drive.hit)
+  post.draw(scenery, drive.hit, call?.kind === 'raise' ? -punch : punch)
   needDraw = false
   requestAnimationFrame(frame)
 }
