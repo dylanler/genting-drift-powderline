@@ -5,15 +5,29 @@ import * as T from 'three'
 import { Drive, road, curve } from './route'
 import { vec, clamp, ease } from './mesh'
 import { buildCar } from './car'
-import { highway, climate } from './highway'
+import { highway, climate, scenery as assets } from './highway'
 import { mountains, film } from './atmosphere'
 import { skyway } from './cable'
-import { fieldOfView, frameSky } from './framing'
+import { fieldOfView, frameSky, lineView } from './framing'
 
-const renderer = new T.WebGLRenderer({
-  canvas: document.querySelector('canvas')!,
-  powerPreference: 'high-performance',
-})
+const canvas = document.querySelector<HTMLCanvasElement>('#game')!
+const pass = document.querySelector<HTMLElement>('#pass')!
+const retry = pass.querySelector('a')!
+const message = pass.querySelector('span')!
+function showRetry() {
+  retry.hidden = false
+}
+let retryTimer = window.setTimeout(showRetry, 9000)
+function createRenderer() {
+  try {
+    return new T.WebGLRenderer({ canvas, powerPreference: 'high-performance' })
+  } catch (error) {
+    message.textContent = 'WebGL 2 unavailable.'
+    showRetry()
+    throw error
+  }
+}
+const renderer = createRenderer()
 const scene = new T.Scene()
 const cam = new T.PerspectiveCamera(52, 1, 0.08, 560)
 const sky = mountains(scene, cam, renderer)
@@ -36,7 +50,8 @@ const ui = hud(drive, sound)
 let quality = 1,
   slowFrames = 0,
   fastFrames = 0
-let needDraw = true, lensSpeed = drive.speed, chaseLead = 1
+let needDraw = true, lensSpeed = drive.speed, chaseLead = 1, lift = 0
+let loaded = false, pendingFrame = 0
 function size() {
   needDraw = true
   const w = innerWidth,
@@ -45,17 +60,19 @@ function size() {
   const ratio = Math.min(devicePixelRatio, 2, Math.sqrt(8294400 / (w * h)))
   post.size(w, h, ratio * quality)
 }
-size()
-window.addEventListener('resize', size)
+// Resize the backing store in the same frame as the draw, including on rotation.
+window.addEventListener('resize', () => { needDraw = true })
 let last = performance.now()
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 document.addEventListener('visibilitychange', () => { last = performance.now() })
 function frame(ms: number) {
+  if (renderer.getContext().isContextLost()) return
   const dt = clamp((ms - last) * 0.001, 0, 0.08)
   last = ms
+  if (needDraw) size()
   if (drive.paused && !needDraw) {
     sound.update(drive, climate.rain.value)
-    requestAnimationFrame(frame)
+    pendingFrame = requestAnimationFrame(frame)
     return
   }
   if (!drive.paused) {
@@ -96,7 +113,9 @@ function frame(ms: number) {
   const clean = call && call.kind !== 'hit' && call.kind !== 'miss'
   const phase = clean ? clamp((t - call.time) / .61) : 0
   const punch = reducedMotion.matches ? 0 : Math.sin(Math.PI * phase) * (1 - phase) * 1.6
-  cam.fov = fieldOfView(lensSpeed, cam.aspect) + punch * 3.6
+  const line = reducedMotion.matches ? .75 : lineView(drive.lines, d)
+  lift = ease(lift, drive.auto ? 0 : line, 8, dt)
+  cam.fov = fieldOfView(lensSpeed, cam.aspect) + punch * 3.6 + (camera === 0 ? lift * 3 : 0)
   cam.updateProjectionMatrix()
   const bend = clamp(curve(d) * 21, -0.17, 0.17)
   chaseLead = ease(chaseLead, drive.auto ? 1 : .35, 5, dt)
@@ -126,12 +145,19 @@ function frame(ms: number) {
     height = 1.5 + Math.sin(t * 0.53) * 0.68
     pitch = 0.064 + (1.56 - height) * 0.142
   }
+  // Frame the mountain before the chase lift so the skyline doesn't
+  // stretch and shrink as the camera looks down into each clipping zone.
+  const framing = frameSky(cam.aspect, cam.fov, innerHeight, scenery - angle, pitch)
+  if (camera === 0) {
+    radius += lift * 1.15
+    height += lift * 1.4
+    pitch -= lift * .153
+  }
   cam.position
     .copy(p)
     .add(vec(-Math.sin(angle) * radius, height - 0.064 * radius, Math.cos(angle) * radius))
   cam.position.y += drive.hit * 0.057 * Math.sin(t * 49)
   cam.rotation.set(pitch, -angle, drive.steer * -0.008, 'YXZ')
-  const framing = frameSky(cam.aspect, cam.fov, innerHeight, scenery - angle, pitch)
   if (camera < 2) {
     scenery = angle + framing.yaw
     ui.avoidSpire(framing.spireX)
@@ -139,7 +165,33 @@ function frame(ms: number) {
   gondolas(f.at(), scenery, t, d)
   sky(scenery, camera < 2 ? framing.verticalScale : 1)
   post.draw(scenery, drive.hit, call?.kind === 'raise' ? -punch : punch)
+  if (!pass.hidden && !renderer.getContext().isContextLost()) {
+    clearTimeout(retryTimer)
+    pass.hidden = true
+    ui.setRecovering(false)
+  }
   needDraw = false
-  requestAnimationFrame(frame)
+  pendingFrame = requestAnimationFrame(frame)
 }
-requestAnimationFrame(frame)
+
+function begin() {
+  if (!loaded || renderer.getContext().isContextLost()) return
+  needDraw = true
+  last = performance.now()
+  pendingFrame = requestAnimationFrame(frame)
+}
+assets.onLoad = () => {
+  loaded = true
+  begin()
+}
+canvas.addEventListener('webglcontextlost', (event) => {
+  event.preventDefault()
+  cancelAnimationFrame(pendingFrame)
+  if (pass.hidden) ui.setRecovering(true)
+  pass.hidden = false
+  message.textContent = 'Restoring the mountain pass…'
+  retry.hidden = true
+  clearTimeout(retryTimer)
+  retryTimer = window.setTimeout(showRetry, 6000)
+})
+canvas.addEventListener('webglcontextrestored', begin)

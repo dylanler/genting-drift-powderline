@@ -63,11 +63,9 @@ export class Clips {
     this.voices.shift()
     if (!buffer) return
     const line = this.speaking = this.ctx.createBufferSource()
-    const voice = this.ctx.createGain()
-    voice.gain.value = 1.45
     line.buffer = buffer
-    line.connect(voice).connect(this.output)
-    this.scoreGain.gain.setTargetAtTime(.16, this.ctx.currentTime, .045)
+    line.connect(this.output)
+    this.scoreGain.gain.setTargetAtTime(.24, this.ctx.currentTime, .045)
     line.onended = () => {
       if (this.speaking !== line) return
       this.speaking = undefined

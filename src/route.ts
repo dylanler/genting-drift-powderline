@@ -116,6 +116,9 @@ export class Drive {
       this.auto = false
       this.lateral = 0
       this.steer = 0
+      // Prevent the cinematic yaw left over from cruise earning a free slide.
+      this.slip = clamp(this.slip, -.165, .165)
+      this.drift = 0
     }
   }
   press(code: string) {
@@ -130,6 +133,7 @@ export class Drive {
   }
   cruise() {
     this.auto = true
+    this.combo = 1
     this.releaseControls()
     this.lines.resetRisk()
   }
@@ -183,7 +187,7 @@ export class Drive {
     }
     this.drift =
       clamp((Math.abs(this.slip) - 0.165) * 2.8) * clamp((this.speed - 5) / 8) * (this.hit ? 0 : 1)
-    if (this.drift > 0.09) {
+    if (!this.auto && this.drift > 0.09) {
       this.combo = clamp(this.combo + dt * this.drift * 1.9, 1, 9.9)
       this.score += dt * 90 * this.combo * this.drift
       this.best = Math.max(this.combo, this.best)

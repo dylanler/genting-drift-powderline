@@ -4,7 +4,8 @@ import { batchProps, basic, box, clamp, glow, mesh, rod, tex, vec } from './mesh
 import { Drive, road, curve } from './route'
 import { bankEdge, halfZone, raiseEdge, type Gate } from './lines'
 
-export const textureLoader = new T.TextureLoader()
+export const scenery = new T.LoadingManager()
+export const textureLoader = new T.TextureLoader(scenery)
 export const surface = textureLoader.load('/surface.png')
 surface.wrapS = surface.wrapT = T.RepeatWrapping
 surface.anisotropy = 4
@@ -367,14 +368,31 @@ function chunk(n: number) {
   batchProps(g)
   return g
 }
+// A hollow diamond and twin chevrons stay legible before the words resolve.
+function beacon(inside: boolean) {
+  const diamond = (r: number) => [
+    new T.Vector2(0, r), new T.Vector2(r, 0), new T.Vector2(0, -r), new T.Vector2(-r, 0),
+  ]
+  if (inside) {
+    const shape = new T.Shape(diamond(.67))
+    shape.holes.push(new T.Path(diamond(.32)))
+    return new T.ShapeGeometry(shape)
+  }
+  const arrows = [-.24, .24].map(y => new T.Shape([
+    new T.Vector2(-.59, y - .32), new T.Vector2(0, y + .02), new T.Vector2(.59, y - .32),
+    new T.Vector2(.59, y), new T.Vector2(0, y + .34), new T.Vector2(-.59, y),
+  ]))
+  return new T.ShapeGeometry(arrows)
+}
+
 // Two reusable pairs of marshal boards. Keep the exiting pair in the orbit
 // camera while the next one comes out of the fog.
 function board(inside: boolean) {
   const g = new T.Group()
   const color = inside ? '#38ffdb' : '#ffac31'
   const neon = basic(color, 5)
-  box(g, dark, 0, 1.65, 0, .21, 3.3, .2)
-  box(g, neon, 0, 1.67, .11, .108, 3.16, .06)
+  box(g, dark, 0, 1.85, 0, .21, 3.7, .2)
+  box(g, neon, 0, 1.73, .11, .108, 3.4, .06)
   const face = tex(512, 256, (ctx) => {
     ctx.fillStyle = '#061521'
     ctx.fillRect(0, 0, 512, 256)
@@ -397,7 +415,8 @@ function board(inside: boolean) {
     }
   })
   const sign = new T.MeshBasicMaterial({ map: face, side: T.DoubleSide })
-  mesh(g, plane, sign, 0, 2.68, .165).scale.set(2.4, 1.2, 1)
+  mesh(g, plane, sign, 0, 3.46, .165).scale.set(2.88, 1.44, 1)
+  mesh(g, beacon(inside), basic(color, 2.7), 0, 5.05, .165)
   glow(g, color, 0, 1.52, .23, 2.3, 4.8, .74)
   return g
 }

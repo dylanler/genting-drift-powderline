@@ -1,4 +1,17 @@
 import { clamp } from './math.ts'
+import type { Lines } from './lines.ts'
+
+// Keep the camera elevated through the exit even if the line was collected
+// at the first timing strip and the HUD has already advanced to the next bend.
+export function lineView(lines: Lines, distance: number) {
+  const previous = lines.gates[lines.index - 1]
+  const ahead = lines.next ? lines.next.at - distance : Infinity
+  const behind = previous ? distance - previous.at : Infinity
+  const entry = clamp((76 - ahead) / 50)
+  const exit = clamp((42 - behind) / 38)
+  const amount = Math.max(entry, exit)
+  return amount * amount * (3 - 2 * amount)
+}
 
 // tools/scenery.py paints the spire at 21 degrees, 556 pixels above the
 // equator. Invert the panorama's portrait compression at this longitude.

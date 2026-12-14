@@ -4,7 +4,7 @@ import '@fontsource-variable/space-grotesk'
 import './style.css'
 import { Drive, locations, road } from './route'
 import { Soundtrack } from './sound'
-import { bankEdge, halfZone, raiseEdge } from './lines'
+import { bankEdge, halfZone, raiseEdge, type Gate } from './lines'
 
 const lines: Record<string, string> = {
   mist: '<path d="M4 15a5 5 0 0 1 2-9 6 6 0 0 1 11.3 2.1A4 4 0 0 1 20 15M7 14h10M3 18h18M7 22h9"/>',
@@ -25,11 +25,20 @@ const lines: Record<string, string> = {
   close: '<path d="m5 5 14 14M19 5 5 19"/>',
   left: '<path d="m15 5-7 7 7 7"/>',
   right: '<path d="m9 5 7 7-7 7"/>',
+  bank: '<path d="m12 2 10 10-10 10L2 12Z" stroke-width="4"/>',
+  raise: '<path d="m3 11 9-6 9 6M3 20l9-6 9 6" stroke-width="4"/>',
+  turn: '<path d="M5 21v-6a8 8 0 0 1 8-8h7m-5-5 5 5-5 5" stroke-width="3"/>',
+  hairpin: '<path d="M4 21V10a7 7 0 0 1 14 0v7m-5-5 5 5 5-5" stroke-width="3"/>',
   drift:
     '<path d="M3 21c14-5-4-9 7-14M11 22c12-4-4-8 8-12" stroke-dasharray="4 3"/><path d="m10 3 10 3-1 4-10-3z"/>',
 }
 const icon = (name: string) =>
   `<svg class="ico ${name}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${lines[name]}</svg>`
+function turnIcon(gate: Gate) {
+  const side = gate.inside > 0 ? 'right' : 'left'
+  const shape = gate.targetSpeed < 38 ? 'hairpin' : 'turn'
+  return `<span class="${side}" aria-label="${side} ${shape}">${icon(shape)}</span>`
+}
 const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!
 const cameras = ['Chase', 'Bumper', 'Cinematic Drone', 'Replay Orbit']
 const weathers = ['Dry Mist', 'Monsoon', 'Golden Subuh Dawn']
@@ -59,15 +68,17 @@ export function hud(d: Drive, sound: Soundtrack) {
       <button id="sound" class="glass square" title="Toggle sound (M)" aria-label="Toggle sound"></button>
       <button id="pause" class="glass square" title="Pause (Esc)" aria-label="Pause">${icon('pause')}</button>
     </nav>
-    <div id="invite">${touch.matches ? 'Switch off cruise to drift' : 'Press W to take the wheel'}</div>
+    <div id="invite">${touch.matches ? 'Switch off cruise to score' : 'Press W to drive for points'}</div>
     <section id="pace" hidden>
       <div id="choice">
-        <span id="bank">Bank</span><strong id="range"></strong><span id="raise">Raise</span>
+        <span id="bank">${icon('bank')} Bank</span><strong id="range"></strong>
+        <span id="raise">${icon('raise')} <b id="raiseValue"></b></span>
       </div>
       <div id="cue"></div>
       <div id="call" hidden></div>
     </section>
     <section id="location">
+      <div id="bends" hidden></div>
       <div class="map">
         <svg viewBox="0 0 222 143">
           <defs><radialGradient id="fade"><stop offset="0" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient><mask id="mask"><rect width="222" height="143" fill="url(#fade)"/></mask></defs>
@@ -241,7 +252,7 @@ export function hud(d: Drive, sound: Soundtrack) {
     if (e.target === $('#overlay') && !d.summit) dialog()
   }
   window.addEventListener('keydown', (e) => {
-    if (d.summit || e.ctrlKey || e.altKey || e.metaKey) return
+    if (app.inert || d.summit || e.ctrlKey || e.altKey || e.metaKey) return
     const k = e.code
     if (k === 'Tab' && d.paused) {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('#dialog button'))
@@ -313,11 +324,21 @@ export function hud(d: Drive, sound: Soundtrack) {
   }
   const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
   const pace = $('#pace'), choice = $('#choice'), result = $('#call')
+  const bends = $('#bends')
+  let shownBend: Gate | undefined
   function paceNotes() {
     $('#invite').hidden = !d.auto || d.elapsed > 12
     pace.hidden = d.auto || !!open
     if (pace.hidden) return
     const { next, pot, call } = d.lines
+    if (next !== shownBend) {
+      shownBend = next
+      bends.hidden = !next
+      if (next) {
+        const following = d.lines.gates[d.lines.index + 1]
+        bends.innerHTML = turnIcon(next) + (following ? ' THEN ' + turnIcon(following) : '')
+      }
+    }
     setText('#points', number.format(d.score) + ' PTS')
     choice.hidden = !next
     if (next) {
@@ -326,7 +347,7 @@ export function hud(d: Drive, sound: Soundtrack) {
       choice.classList.toggle('right', next.inside > 0)
       $('#bank').classList.toggle('aligned', across >= bankEdge)
       $('#raise').classList.toggle('aligned', across <= -raiseEdge)
-      setText('#raise', 'Raise ×' + d.lines.raiseMultiplier)
+      setText('#raiseValue', 'Raise ×' + d.lines.raiseMultiplier)
       choice.classList.toggle('live', distance <= 0)
       setText('#range', distance > 0 ? distance + ' M' : 'DRIFT')
     }
@@ -357,6 +378,11 @@ export function hud(d: Drive, sound: Soundtrack) {
     result.style.setProperty('--entry', String(Math.max(0, 1 - age * 5) ** 2))
   }
   return {
+    setRecovering(active: boolean) {
+      app.inert = active
+      if (active && !d.paused && !d.summit) dialog('pause')
+      if (!active && d.paused) $('#dialog button').focus({ preventScroll: true })
+    },
     get camera() {
       return cam
     },
@@ -382,7 +408,8 @@ export function hud(d: Drive, sound: Soundtrack) {
       setText('#kmh', String(Math.round(d.speed * 3.6)))
       setText('#gear', d.gear)
       setText('#multiplier', '×' + d.combo.toFixed(1))
-      $('#combo').classList.toggle('active', d.drift > 0.09)
+      $('#combo').hidden = d.auto
+      $('#combo').classList.toggle('active', !d.auto && d.drift > 0.09)
       setText('#area', locations[d.area])
       setText('#alt', d.altitude.toLocaleString('en-US') + ' m')
       const mins = (weather === 2 ? 6 * 60 + 37 : 90) + Math.floor(d.elapsed / 60)

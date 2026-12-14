@@ -41,10 +41,11 @@ function reflectionProbe(renderer: T.WebGLRenderer, pano: T.Texture) {
 }
 
 export function mountains(scene: T.Scene, cam: T.PerspectiveCamera, renderer: T.WebGLRenderer) {
-  const pano = textureLoader.load('/highlands.webp', (texture) => {
-    if (renderer.extensions.has('EXT_color_buffer_float')) {
-      scene.environment = reflectionProbe(renderer, texture)
-    }
+  const pano = textureLoader.load('/highlands.webp')
+  // Render-target contents, unlike image textures, cannot be re-uploaded.
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    scene.environment?.dispose()
+    scene.environment = null
   })
   pano.wrapS = T.RepeatWrapping
   const rot = { value: 0 },
@@ -92,6 +93,9 @@ export function mountains(scene: T.Scene, cam: T.PerspectiveCamera, renderer: T.
   )
   sky.renderOrder = -100
   return (heading: number, scale: number) => {
+    if (!scene.environment && pano.image && renderer.extensions.has('EXT_color_buffer_float')) {
+      scene.environment = reflectionProbe(renderer, pano)
+    }
     verticalScale.value = scale
     scene.environmentRotation.y = -heading
     scene.environmentIntensity = .89 + climate.sun.value * .16

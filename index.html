@@ -16,8 +16,31 @@
     <meta property="og:title" content="Genting Drift: Awana Midnight" />
     <meta property="og:image" content="/awana-midnight.jpg" />
     <meta name="twitter:card" content="summary_large_image" />
+    <style>
+      #pass {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        background: linear-gradient(transparent 40%, #040d1ce6),
+          #071121 url('/awana-pass.webp') 58% center / cover;
+        padding: 63dvh 16px 0;
+        text-align: center;
+        color: #fff;
+        font: 600 14px 'Space Grotesk Variable', sans-serif;
+      }
+      #pass strong {
+        display: block;
+        font: italic 900 clamp(30px, 6vw, 66px) Barlow, sans-serif;
+      }
+      #pass a { color: #4affe3; margin-left: 8px; }
+    </style>
   </head>
   <body style="margin: 0; background: #091421">
+    <div id="pass" role="status">
+      <strong>GENTING DRIFT</strong>
+      <span>Loading Awana Midnight…</span>
+      <a href="" hidden>Retry</a>
+    </div>
     <canvas id="game" style="display: block; width: 100vw; height: 100dvh"></canvas>
     <main id="hud"></main>
     <script type="module" src="/src/main.ts"></script>

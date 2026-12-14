@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Drive, curve, length } from '../src/route.ts'
 import { halfZone } from '../src/lines.ts'
+import { lineView } from '../src/framing.ts'
 
 test('clipping zones sit on distinct bends and cruise passes without earning a line', () => {
   const car = new Drive()
@@ -120,6 +121,7 @@ test('contact cancels a pending close call and loses the pot, cruise also forfei
 
 test('a short touch flick survives between frames, with grace to straighten before entry', () => {
   const car = new Drive()
+  car.takeOver()
   car.distance = car.lines.next.at - halfZone - 3
   car.offset = 2
   car.slip = .55
@@ -132,6 +134,18 @@ test('a short touch flick survives between frames, with grace to straighten befo
   for (let i = 0; i < 12; i++) car.tick(1 / 90, 1)
   assert.equal(car.lines.call.kind, 'bank')
   assert.equal(car.lines.cleared, 1)
+})
+
+test('the chase lift continues through a collected gate and settles away from it', () => {
+  const car = new Drive()
+  const gate = car.lines.next
+  assert.equal(lineView(car.lines, 0), 0)
+  assert.equal(lineView(car.lines, gate.at - halfZone), 1)
+  car.lines.index++
+  assert.equal(lineView(car.lines, gate.at - halfZone), 1)
+  assert.equal(lineView(car.lines, gate.at), 1)
+  car.lines.index = car.lines.gates.length
+  assert.equal(lineView(car.lines, length + 42), 0)
 })
 
 test('the summit cashes out the final pot once and restart resets progress', () => {

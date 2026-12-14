@@ -553,7 +553,7 @@ kbd {
 }
 #choice > * {
   padding: 7px 0;
-  width: 81px;
+  width: 65px;
   letter-spacing: .6px;
 }
 #bank {
@@ -566,7 +566,48 @@ kbd {
   border-bottom: 3px solid;
 }
 #choice span {
+  width: 89px;
   color: var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  letter-spacing: 0;
+}
+#choice .ico {
+  width: .79em;
+  height: .79em;
+  transform: skew(12deg);
+}
+#raiseValue {
+  font-weight: inherit;
+}
+#bends {
+  display: none;
+  align-items: center;
+  gap: 9px;
+  width: fit-content;
+  padding: 6px 10px;
+  margin-bottom: 9px;
+  color: #bdd4df;
+  background: #031321cf;
+  border: 1px solid #b6e1ef52;
+  border-radius: 10px;
+  font-size: 12px;
+  letter-spacing: .8px;
+}
+#bends span {
+  display: flex;
+}
+#bends span:first-child {
+  color: var(--mint);
+}
+#bends .ico {
+  width: 29px;
+  height: 29px;
+}
+#bends .left {
+  transform: scaleX(-1);
 }
 #choice .aligned {
   color: #081724;
@@ -631,7 +672,10 @@ kbd {
   }
   #choice > * {
     padding: 5px 0;
-    width: 69px;
+    width: 53px;
+  }
+  #choice span {
+    width: 77px;
   }
 }
 @media (max-height: 490px) and (min-width: 648px) {
@@ -799,6 +843,9 @@ kbd {
   #hud.manual .map {
     display: none;
   }
+  #hud.manual #bends:not([hidden]) {
+    display: flex;
+  }
 }
 @media (max-height: 490px) {
   :root {
@@ -859,7 +906,11 @@ kbd {
   }
 }
 @media (pointer: coarse) and (max-height: 490px) and (max-width: 600px) {
-  #hud.manual #location,
+  #hud.manual #location {
+    bottom: calc(var(--y) + 88px);
+  }
+  #hud.manual .place,
+  #hud.manual .stats,
   #hud.manual #telemetry {
     display: none;
   }
