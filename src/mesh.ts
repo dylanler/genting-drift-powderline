@@ -45,7 +45,7 @@ export const tex = (w: number, h: number, paint: (p: CanvasRenderingContext2D) =
   paint(canvas.getContext('2d')!)
   const t = new T.CanvasTexture(canvas)
   t.colorSpace = T.SRGBColorSpace
-  t.anisotropy = 4
+  t.anisotropy = 8
   return t
 }
 export const glowTexture = tex(128, 128, (p) => {

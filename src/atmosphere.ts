@@ -64,7 +64,7 @@ export function mountains(scene: T.Scene, cam: T.PerspectiveCamera, renderer: T.
     `,
       fragmentShader: `
       varying vec3 ray;
-      uniform float sun,rain,time,rot,aspect,verticalScale;
+      uniform float sun,rain,dusk,time,rot,aspect,verticalScale;
       uniform sampler2D sky,noiseTex;
       void main(){
         vec3 dir=normalize(ray);
@@ -85,8 +85,10 @@ export function mountains(scene: T.Scene, cam: T.PerspectiveCamera, renderer: T.
         vec3 morning=mix(vec3(.95,.36,.16),vec3(.12,.24,.54),smoothstep(.5,1.,uv.y));
         morning+=vec3(.25,.11,.013)*f;
         rgb=mix(rgb,rgb*vec3(.96,.63,.63)+morning*clamp((rgb.b-.085)*1.5+.11,0.,1.),sun);
+        vec3 crimson=mix(vec3(.88,.24,.34),vec3(.16,.07,.28),smoothstep(.35,.95,uv.y));
+        rgb=mix(rgb,rgb*vec3(.92,.62,.76)+crimson*(.22+f*.18)*(1.-smoothstep(.35,.85,uv.y)),dusk);
         rgb=mix(rgb,rgb*vec3(.69,.72,.88)+f*.035,rain);
-        gl_FragColor=vec4(pow(rgb,vec3(2.26))*.75+vec3(.06,.17,.28)*exp(-r*105.),1.);
+        gl_FragColor=vec4(pow(max(rgb,vec3(0.)),vec3(2.26))*.75+vec3(.06,.17,.28)*exp(-r*105.),1.);
       }
     `,
     }),
@@ -132,10 +134,12 @@ export function film(renderer: T.WebGLRenderer, cam: T.PerspectiveCamera, scene:
         vec3 a=texture2D(sceneMap,vUv+px).rgb+texture2D(sceneMap,vUv-px).rgb;
         px.y=-px.y;
         a+=texture2D(sceneMap,vUv+px).rgb+texture2D(sceneMap,vUv-px).rgb;
-        gl_FragColor=vec4(max(a*.25-.42,vec3(0.)),1.);
+        gl_FragColor=vec4(clamp(max(a*.25-.42,vec3(0.)),vec3(0.),vec3(8.)),1.);
       }
     `,
   })
+  const mistScale = { value: 1 }
+  const bloomBoost = { value: 1.05 }
   const final = new T.ShaderMaterial({
     uniforms: {
       ...climate,
@@ -147,13 +151,15 @@ export function film(renderer: T.WebGLRenderer, cam: T.PerspectiveCamera, scene:
       heading: { value: 0 },
       shake: { value: 0 },
       rush: { value: 0 },
+      mistScale,
+      bloomBoost,
       eye: { value: vec() },
       lamp: { value: lamps },
     },
     vertexShader: flat,
     fragmentShader: `
       uniform sampler2D depthMap,sceneMap,bloom,noiseTex;
-      uniform float sun,rain,time,heading,shake,rush;
+      uniform float sun,rain,dusk,time,heading,shake,rush,mistScale,bloomBoost;
       uniform mat4 inverseProjection,cameraMatrix;
       uniform vec3 eye,lamp[9];
       varying vec2 vUv;
@@ -185,11 +191,11 @@ export function film(renderer: T.WebGLRenderer, cam: T.PerspectiveCamera, scene:
           float taper=(1.-d2/60.);
           energy+=integral*taper*taper*(.09+.91*beam)*exp(-.012*along);
         }
-        return vec3(1.,.31,.071)*energy*(.086+.078*rain);
+        return vec3(1.,.31,.071)*energy*(.086+.078*rain+.045*dusk)*bloomBoost;
       }
       void main(){
         vec2 uv=vUv;
-        vec2 wh=vec2(textureSize(sceneMap,0));
+        vec2 wh=max(vec2(1.),vec2(textureSize(sceneMap,0)));
         vec2 p=uv*vec2(wh.x/wh.y,1.);
         vec2 ripple=vec2(0.);
         float streaks=0.;
@@ -201,9 +207,9 @@ export function film(renderer: T.WebGLRenderer, cam: T.PerspectiveCamera, scene:
         }
         float depth=texture2D(depthMap,uv).x;
         vec4 v=inverseProjection*vec4(uv*2.-1.,depth*2.-1.,1.);
-        vec3 worldRay=mat3(cameraMatrix)*(v.xyz/v.w);
-        float dist=length(worldRay);
-        vec3 ray=normalize(worldRay);
+        vec3 worldRay=mat3(cameraMatrix)*(v.xyz/max(.0001,abs(v.w)));
+        float dist=max(.0001,length(worldRay));
+        vec3 ray=worldRay/dist;
         float range=min(125.,dist);
         float mist=0.;
         vec3 light=vec3(sin(heading-.16),.43,-cos(heading-.16));
@@ -216,21 +222,21 @@ export function film(renderer: T.WebGLRenderer, cam: T.PerspectiveCamera, scene:
           float h=abs(ray.y-.05)*t;
           mist+=smoothstep(.18,.92,n)*exp(-.084*h);
         }
-        mist*=range*.0023*(.54+rain*1.4);
+        mist*=range*.0023*(.54+rain*1.4+dusk*.42)*mistScale;
         vec2 delta=ray.xy-light.xy;
         float bank=texture2D(noiseTex,normalize(delta+vec2(.0001))*.061+time*.001).g;
         float shafts=pow(max(0.,dot(ray,normalize(light))),15.)*mist*(.44+1.35*bank);
-        float aerial=1.-exp(-max(0.,dist-8.)*(.005+rain*.007)-mist*.6);
+        float aerial=1.-exp(-max(0.,dist-8.)*(.005+rain*.007+dusk*.003)*mistScale-mist*.6);
         float sky=step(.99998,depth);
         float bankHeight=exp(-abs(ray.y-.076)*8.);
         aerial*=mix(.23+.42*bankHeight,.18,sky);
-        vec3 fog=mix(vec3(.023,.106,.162),vec3(.58,.256,.11),sun);
+        vec3 fog=mix(mix(vec3(.023,.106,.162),vec3(.58,.256,.11),sun),vec3(.34,.095,.21),dusk);
         fog*=.73+.56*bank;
         vec3 c=texture2D(sceneMap,uv).rgb;
         c=mix(c,fog,aerial*.99);
         c+=fog*shafts*1.9+scatter(ray,dist);
-        vec3 glow=textureLod(bloom,uv,.35).rgb*.12+textureLod(bloom,uv,1.7).rgb*.17
-          +textureLod(bloom,uv,3.1).rgb*.16+textureLod(bloom,uv,4.6).rgb*.12;
+        vec3 glow=(textureLod(bloom,uv,.35).rgb*.12+textureLod(bloom,uv,1.7).rgb*.17
+          +textureLod(bloom,uv,3.1).rgb*.16+textureLod(bloom,uv,4.6).rgb*.12)*bloomBoost;
         c+=glow*(1.-aerial*.66);
         c+=rain*vec3(.58,.77,1.)*(streaks+length(ripple)*1.15);
         float vignette=smoothstep(.28,.72,length(vUv-.5));
@@ -244,27 +250,83 @@ export function film(renderer: T.WebGLRenderer, cam: T.PerspectiveCamera, scene:
           vec3 ink=rush>0.?vec3(.01,.84,1.):vec3(1.,.38,.03);
           c+=ink*abs(rush)*vignette*(.15+smoothstep(.60,.82,grain)*.9);
         }
-        gl_FragColor=vec4(c,1.);
+        gl_FragColor=vec4(max(c,vec3(0.)),1.);
         #include <tonemapping_fragment>
         gl_FragColor.rgb=mix(vec3(dot(gl_FragColor.rgb,vec3(.23,.58,.19))),gl_FragColor.rgb,1.094);
         #include <colorspace_fragment>
         gl_FragColor.rgb+=(hash(gl_FragCoord.xy)-.5)*.013;
       }`,
   })
-  const quad = new T.Mesh(new T.PlaneGeometry(2, 2), bright)
+  const quadGeo = new T.PlaneGeometry(2, 2)
+  const quad = new T.Mesh(quadGeo, bright)
   quad.frustumCulled = false
   const screen = new T.Scene()
   screen.add(quad)
+  let sceneCalls = 0, sceneTriangles = 0
+  // Single-draw highland mist & glowing firefly motes drifting past the mountain pines.
+  const moteCount = 360
+  const moteGeo = new T.BufferGeometry()
+  const motePos = new Float32Array(moteCount * 3)
+  const moteSeed = new Float32Array(moteCount)
+  for (let i = 0; i < moteCount; i++) {
+    motePos[i * 3] = (Math.random() - .5) * 44
+    motePos[i * 3 + 1] = Math.random() * 14
+    motePos[i * 3 + 2] = (Math.random() - .5) * 44
+    moteSeed[i] = Math.random()
+  }
+  moteGeo.setAttribute('position', new T.BufferAttribute(motePos, 3))
+  moteGeo.setAttribute('aSeed', new T.BufferAttribute(moteSeed, 1))
+  const moteMat = new T.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+    uniforms: { ...climate },
+    vertexShader: `
+      attribute float aSeed;
+      uniform float time,sun,dusk;
+      varying float vAlpha;
+      varying float vWarm;
+      void main(){
+        vec3 p=position;
+        p.x+=sin(time*.7+aSeed*19.)*1.2;
+        p.y+=cos(time*.9+aSeed*31.)*.65;
+        p.xz=mod(p.xz-cameraPosition.xz+22.,44.)-22.+cameraPosition.xz;
+        p.y=mod(p.y-cameraPosition.y+7.,14.)-7.+cameraPosition.y;
+        vec4 mv=modelViewMatrix*vec4(p,1.);
+        gl_Position=projectionMatrix*mv;
+        float distFade=smoothstep(-3.,-8.,mv.z)*smoothstep(-36.,-12.,mv.z);
+        vAlpha=distFade*(.28+.45*sin(time*2.6+aSeed*40.))*(1.-sun*.45);
+        vWarm=clamp(dusk*.85+step(.68,aSeed)*.7,0.,1.);
+        gl_PointSize=clamp(34./max(1.,-mv.z),1.5,5.2);
+      }`,
+    fragmentShader: `
+      varying float vAlpha,vWarm;
+      void main(){
+        float d=length(gl_PointCoord-.5);
+        float glow=smoothstep(.5,.05,d);
+        vec3 col=mix(vec3(.28,.96,.9),vec3(1.,.64,.24),vWarm);
+        gl_FragColor=vec4(col,glow*glow*vAlpha*.55);
+      }`,
+  })
+  const motes = new T.Points(moteGeo, moteMat)
+  motes.frustumCulled = false
+  motes.renderOrder = 4
+  scene.add(motes)
+
   return {
+    mistScale,
+    bloomBoost,
+    getStats: () => ({ calls: sceneCalls, triangles: sceneTriangles }),
     size(w: number, h: number, dpr: number) {
+      const rw = Math.max(1, w), rh = Math.max(1, h)
       renderer.setPixelRatio(dpr)
-      renderer.setSize(w, h, false)
-      target.setSize(Math.round(w * dpr), Math.round(h * dpr))
-      blur.setSize(Math.ceil((w * dpr) / 3), Math.ceil((h * dpr) / 3))
+      renderer.setSize(rw, rh, false)
+      target.setSize(Math.max(1, Math.round(rw * dpr)), Math.max(1, Math.round(rh * dpr)))
+      blur.setSize(Math.max(1, Math.ceil((rw * dpr) / 3)), Math.max(1, Math.ceil((rh * dpr) / 3)))
     },
     draw(heading: number, shake: number, rush: number) {
       renderer.setRenderTarget(target)
       renderer.render(scene, cam)
+      sceneCalls = renderer.info.render.calls
+      sceneTriangles = renderer.info.render.triangles
       final.uniforms.eye.value.copy(cam.position)
       final.uniforms.heading.value = heading
       final.uniforms.shake.value = shake
@@ -275,6 +337,10 @@ export function film(renderer: T.WebGLRenderer, cam: T.PerspectiveCamera, scene:
       renderer.setRenderTarget(null)
       quad.material = final
       renderer.render(screen, cam)
+    },
+    dispose() {
+      target.dispose(); blur.dispose(); bright.dispose(); final.dispose()
+      quadGeo.dispose(); moteGeo.dispose(); moteMat.dispose()
     },
   }
 }

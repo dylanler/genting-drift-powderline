@@ -12,15 +12,17 @@ surface.anisotropy = 4
 export const climate = {
   sun: { value: 0 },
   rain: { value: 0 },
+  dusk: { value: 0 },
   time: { value: 0 },
   noiseTex: { value: surface },
 }
 export const lamps = Array.from({ length: 9 }, () => vec())
-const roadParams = {
+export const roadParams = {
   ...climate,
   car: { value: new T.Vector4() },
   lamp: { value: lamps },
   brake: { value: 0 },
+  flash: { value: 0 },
   zones: { value: [vec(), vec()] },
 }
 const highwayMaterial = new T.ShaderMaterial({
@@ -40,7 +42,7 @@ const highwayMaterial = new T.ShaderMaterial({
     uniform vec4 car;
     uniform vec3 lamp[9];
     uniform vec3 zones[2];
-    uniform float brake,sun,time,rain;
+    uniform float brake,flash,sun,dusk,time,rain;
     float sq(float a){return a*a;}
     float band(float a,float w){float f=max(.001,fwidth(a)*.6);return 1.-smoothstep(w-f,w+f,abs(a));}
     float glare(vec3 L,vec2 R,float gloss){
@@ -65,13 +67,16 @@ const highwayMaterial = new T.ShaderMaterial({
       vec3 base=mix(vec3(.012,.025,.042),vec3(.28,.38,.46),marks);
       base=mix(base,vec3(.56,.28,.046),yellow);
       base*=.7+rough*.65+cut.b*.27+t.g*.46;
-      vec3 V=normalize(cameraPosition-P);
-      vec2 R=normalize(-V.xz);
+      vec3 viewVec=cameraPosition-P;
+      vec3 V=viewVec/max(.0001,length(viewVec));
+      vec2 rxz=-V.xz;
+      vec2 R=rxz/max(.0001,length(rxz));
       R=normalize(R+vec2(-R.y,R.x)*noise*.46);
       float gloss=mix(120.,610.,puddle);
       float skyshine=.014+pow(1.-max(.0,V.y),3.)*(.063+puddle*.064+noise*.14);
       skyshine*=.55+cut.g*.54+noise*.83;
-      vec3 col=base*(.72+sun*1.4)+skyshine*mix(vec3(.08,.36,.63),vec3(1.,.69,.34),sun);
+      vec3 skyTint=mix(mix(vec3(.08,.36,.63),vec3(1.,.69,.34),sun),vec3(.88,.24,.46),dusk);
+      vec3 col=base*(.72+sun*1.4+dusk*.28)+skyshine*skyTint;
       // Street lights mirrored in the high frequency normal field of the road.
       for(int i=0;i<9;i++){
         vec3 L=lamp[i];
@@ -92,9 +97,10 @@ const highwayMaterial = new T.ShaderMaterial({
       float ax=abs(q.x);
       vec2 b=max(abs(q)-vec2(.849,1.64),0.);
       col*=1.-.91*exp(-dot(b,b)*3.2);
-      float cone=(1.-smoothstep(.24,.96,abs(ax-.68)/max(.01,q.y-1.3)))*smoothstep(1.48,2.6,q.y);
-      col+=vec3(.75,.302,.051)*cone*(.19+base*3.+.16*noise)/(1.+.025*sq(q.y-4.7));
-      col+=vec3(.25,.41,.49)*cone*base*6.*exp(-sq((q.y-10.)*.088));
+      float beamMul=1.+flash*1.85;
+      float cone=(1.-smoothstep(.24,.96+flash*.35,abs(ax-.68)/max(.01,q.y-1.3)))*smoothstep(1.48,2.6,q.y);
+      col+=vec3(.75,.302,.051)*cone*beamMul*(.19+base*3.+.16*noise)/(1.+.025*sq(q.y-4.7));
+      col+=vec3(.25,.41,.49)*cone*beamMul*base*6.*exp(-sq((q.y-(10.+flash*7.))*.088));
       float bounce=exp(-length((abs(q)-vec2(.74,.47))*vec2(3.,.95)));
       col+=vec3(.001,.58,.65)*bounce*.87;
       col+=vec3(1.,.001,.27)*exp(-length(vec2(q.x*1.2,(q.y+2.16)*4.)))*.79;
@@ -366,6 +372,10 @@ function chunk(n: number) {
     g.add(sign)
   }
   batchProps(g)
+  g.traverse((o) => {
+    o.updateMatrix()
+    o.matrixAutoUpdate = false
+  })
   return g
 }
 // A hollow diamond and twin chevrons stay legible before the words resolve.

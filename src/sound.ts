@@ -3,13 +3,29 @@ import { Clips } from './clips.ts'
 
 export class Soundtrack {
   private ctx?: AudioContext
+  private masterGain?: GainNode
   private clips?: Clips
   private resetEffects?: () => void
   private playing = false
+  private masterVolume = 0.54
   private lastCall?: Drive['lines']['call']
   private accent?: (event: NonNullable<Drive['lines']['call']>) => void
   private mix?: (drive: Drive, rain: number) => void
+  private triggerFx?: (kind: 'horn' | 'flash' | 'egg' | 'mood') => void
   enabled = false
+  setMasterVolume(vol: number) {
+    this.masterVolume = Math.max(0, Math.min(1, vol)) * 0.72
+    if (this.ctx && this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.04)
+    }
+  }
+  getMasterVolume() {
+    return Math.round((this.masterVolume / 0.72) * 100)
+  }
+  playFx(kind: 'horn' | 'flash' | 'egg' | 'mood') {
+    if (!this.playing) return
+    this.triggerFx?.(kind)
+  }
   toggle(drive: Drive) {
     if (!this.ctx) this.create()
     this.enabled = !this.enabled
@@ -37,11 +53,19 @@ export class Soundtrack {
   }
   private create() {
     const ctx = (this.ctx = new AudioContext())
-    const master = ctx.createGain()
-    master.gain.value = .51
+    const master = (this.masterGain = ctx.createGain())
+    master.gain.value = this.masterVolume
     this.clips = new Clips(ctx, master)
+    // Warm highland EQ + DynamicsCompressorNode anti-clipping limiter.
+    const lowShelf = ctx.createBiquadFilter()
+    lowShelf.type = 'lowshelf'
+    lowShelf.frequency.value = 145
+    lowShelf.gain.value = 2.2
     const limit = ctx.createDynamicsCompressor()
-    master.connect(limit).connect(ctx.destination)
+    limit.threshold.value = -13
+    limit.knee.value = 16
+    limit.ratio.value = 4
+    master.connect(lowShelf).connect(limit).connect(ctx.destination)
     function level(n: number, dest: AudioNode = master) {
       const node = ctx.createGain()
       node.gain.value = n
@@ -145,6 +169,50 @@ export class Soundtrack {
     delay.delayTime.value = 0.442
     delay.connect(level(0.29, delay))
     delay.connect(level(0.39))
+    // Subtle nocturnal Genting highland cicada chorus shimmering through the mist.
+    const cicadaGain = level(0.011)
+    const cicadaBand = filter('bandpass', 4750, 5.2, cicadaGain)
+    noise(cicadaBand)
+
+    this.triggerFx = (kind) => {
+      const t = ctx.currentTime
+      if (kind === 'horn') {
+        for (const hz of [410, 518]) {
+          const env = level(0, delay)
+          const o = osc('sawtooth', hz, filter('lowpass', 1800, 1.2, env), t)
+          env.gain.setValueAtTime(0.0001, t)
+          env.gain.linearRampToValueAtTime(0.11, t + 0.014)
+          env.gain.setValueAtTime(0.1, t + 0.24)
+          env.gain.exponentialRampToValueAtTime(0.0001, t + 0.36)
+          o.stop(t + 0.38)
+        }
+      } else if (kind === 'flash') {
+        const env = level(0, master)
+        const o = osc('triangle', 1420, env, t)
+        o.frequency.exponentialRampToValueAtTime(620, t + 0.03)
+        env.gain.setValueAtTime(0.075, t)
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.035)
+        o.stop(t + 0.04)
+      } else if (kind === 'egg') {
+        ;[587, 740, 880, 1175, 1480].forEach((hz, i) => {
+          const st = t + i * 0.08
+          const env = level(0, delay)
+          const o = osc('triangle', hz, env, st)
+          env.gain.setValueAtTime(0.0001, st)
+          env.gain.linearRampToValueAtTime(0.18, st + 0.015)
+          env.gain.exponentialRampToValueAtTime(0.0001, st + 0.72)
+          o.stop(st + 0.75)
+        })
+      } else if (kind === 'mood') {
+        const env = level(0, delay)
+        const o = osc('sine', 330, env, t)
+        o.frequency.exponentialRampToValueAtTime(495, t + 0.48)
+        env.gain.setValueAtTime(0.0001, t)
+        env.gain.linearRampToValueAtTime(0.13, t + 0.04)
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.65)
+        o.stop(t + 0.68)
+      }
+    }
     const music = filter('lowpass', 1190, 1.1, level(0.56))
     music.connect(delay)
     const changes = [

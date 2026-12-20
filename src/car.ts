@@ -459,11 +459,16 @@ export function buildCar() {
     0.014,
   )
   rounded(shell, basic(0xff0089, 1.5), 0, 0.119, 2.084, 1.29, 0.009, 0.019, 0.004)
+  const exhaustFlares: T.Sprite[] = []
+  for (const s of [-1, 1]) {
+    const f = glow(shell, 0x38ffec, s * 0.61, 0.203, 2.24, 0.68, 0.52, 0)
+    exhaustFlares.push(f)
+  }
   mergeParts(shell)
   wheels.forEach(mergeParts)
   return {
     group,
-    update(state: Drive, angle: number) {
+    update(state: Drive, angle: number, flash = 0, turbo = 0) {
       // Pitch the whole contact frame along the road before applying slip.
       group.rotation.set(.064, -angle, 0, 'YXZ')
       group.rotateY(-state.slip)
@@ -479,8 +484,15 @@ export function buildCar() {
           'YXZ',
         )
       })
+      ice.color.setRGB(0.71 * (3.5 + flash * 4.5), 0.96 * (3.5 + flash * 4.5), 1.0 * (3.5 + flash * 4.5))
       led.color.setRGB(state.braking ? 6 : 2.85, 0.016, 0.039)
       halos.forEach((h) => (h.material.opacity = state.braking ? .45 : .14))
+      const flareAlpha = turbo > 0.05 ? (.32 + .26 * Math.sin(state.elapsed * 48)) * turbo : 0
+      exhaustFlares.forEach((f, i) => {
+        f.material.opacity = flareAlpha
+        const s = 0.6 + turbo * (0.45 + 0.18 * Math.sin(state.elapsed * 62 + i * 2.1))
+        f.scale.set(0.68 * s, 0.52 * s, 1)
+      })
     },
   }
 }

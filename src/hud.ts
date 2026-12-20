@@ -10,6 +10,8 @@ const lines: Record<string, string> = {
   mist: '<path d="M4 15a5 5 0 0 1 2-9 6 6 0 0 1 11.3 2.1A4 4 0 0 1 20 15M7 14h10M3 18h18M7 22h9"/>',
   rain: '<path d="M5 15A5 5 0 0 1 6 6a6 6 0 0 1 11 2 4 4 0 0 1 2 7M8 14l-2 5m7-4-2 6m7-6-2 4"/>',
   dawn: '<path d="M2 17h20M5 21h14M7 14a5 5 0 0 1 10 0M12 3v3m8 1-2 2M4 7l2 2M2 13h1m18 0h1"/>',
+  dusk: '<path d="M12 2v3m0 14v3M7 7h10l1 5-1 5H7l-1-5zM9 12h6"/>',
+  sliders: '<line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="10" cy="18" r="2"/>',
   camera: '<rect x="2" y="6" width="14" height="13" rx="3"/><path d="m16 11 5-3h1v10h-1l-5-3"/>',
   arrow: '<path d="m6 9 6 6 6-6"/>',
   mute: '<path d="M11 4 6 9H3v6h3l5 5zM16 10l5 5m0-5-5 5"/>',
@@ -41,33 +43,43 @@ function turnIcon(gate: Gate) {
 }
 const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!
 const cameras = ['Chase', 'Bumper', 'Cinematic Drone', 'Replay Orbit']
-const weathers = ['Dry Mist', 'Monsoon', 'Golden Subuh Dawn']
-const climateIcons = ['mist', 'rain', 'dawn']
+const weathers = ['Dry Mist', 'Monsoon', 'Golden Subuh Dawn', 'Chin Swee Crimson Dusk']
+const climateIcons = ['mist', 'rain', 'dawn', 'dusk']
 const help = [
   ['Accelerate / brake', 'W S', '↑ ↓'],
   ['Steer', 'A D', '← →'],
   ['Handbrake drift', 'Space'],
+  ['R3 Turbo Overdrive', 'Shift'],
+  ['High beams / Horn', 'F', 'G'],
   ['Auto-Cruise', 'X'],
-  ['Change camera', 'C'],
-  ['Change weather', 'V'],
-  ['Sound', 'M'],
-  ['Hide HUD', 'H'],
+  ['Change camera / weather', 'C', 'V'],
+  ['Studio Director', 'F2'],
+  ['Sound / Hide HUD', 'M', 'H'],
   ['Pause / resume', 'Esc'],
 ]
 function list(id: string, text: string) {
   return `<div class="pop"><button class="glass" id="${id}" aria-label="${text}" aria-haspopup="true" aria-expanded="false"></button><section class="menu glass" hidden></section></div>`
 }
 
-export function hud(d: Drive, sound: Soundtrack) {
+export interface HudCallbacks {
+  onStudioToggle?: () => void
+  onFlash?: () => void
+  onHorn?: () => void
+  onWeatherChange?: (index: number) => void
+}
+
+export function hud(d: Drive, sound: Soundtrack, callbacks: HudCallbacks = {}) {
   const app = $('#hud')
   const touch = matchMedia('(pointer: coarse)')
   app.innerHTML = `
     <div class="brand"><div class="name"><b></b><h1>GENTING DRIFT</h1></div><div class="edition">AWANA MIDNIGHT</div></div>
     <nav>
       ${list('camera', 'Camera')}${list('weather', 'Weather')}
+      <button id="studioToggle" class="glass square" title="Studio Director & Photo Mode (F2)" aria-label="Studio Director">${icon('sliders')}</button>
       <button id="sound" class="glass square" title="Toggle sound (M)" aria-label="Toggle sound"></button>
       <button id="pause" class="glass square" title="Pause (Esc)" aria-label="Pause">${icon('pause')}</button>
     </nav>
+    <div id="eggToast" role="status" aria-live="polite" hidden><strong id="eggTitle"></strong><span id="eggSub"></span></div>
     <div id="invite">${touch.matches ? 'Switch off cruise to score' : 'Press W to drive for points'}</div>
     <section id="pace" hidden>
       <div id="choice">
@@ -145,7 +157,10 @@ export function hud(d: Drive, sound: Soundtrack) {
         (el, i) =>
           (el.onclick = () => {
             if (kind === 'camera') cam = i
-            else weather = i
+            else {
+              weather = i
+              callbacks.onWeatherChange?.(i)
+            }
             open = ''
             menus()
           }),
@@ -242,6 +257,7 @@ export function hud(d: Drive, sound: Soundtrack) {
   }
   $('#help').onclick = () => dialog('controls')
   $('#pause').onclick = () => dialog(d.paused ? '' : 'pause')
+  $('#studioToggle').onclick = () => callbacks.onStudioToggle?.()
   $('#sound').onclick = () => {
     sound.toggle(d)
     menus()
@@ -253,6 +269,7 @@ export function hud(d: Drive, sound: Soundtrack) {
   }
   window.addEventListener('keydown', (e) => {
     if (app.inert || d.summit || e.ctrlKey || e.altKey || e.metaKey) return
+    if (e.target instanceof HTMLInputElement) return
     const k = e.code
     if (k === 'Tab' && d.paused) {
       const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('#dialog button'))
@@ -270,8 +287,16 @@ export function hud(d: Drive, sound: Soundtrack) {
     if (k === 'KeyP' || k === 'Escape') return dialog(d.paused ? '' : 'pause')
     if (d.paused) return
     if (k === 'KeyC') cam = (cam + 1) % 4
-    else if (k === 'KeyV') weather = (weather + 1) % 3
-    else if (k === 'KeyX') auto()
+    else if (k === 'KeyV') {
+      weather = (weather + 1) % weathers.length
+      callbacks.onWeatherChange?.(weather)
+    } else if (k === 'KeyF') {
+      callbacks.onFlash?.()
+      return
+    } else if (k === 'KeyG') {
+      callbacks.onHorn?.()
+      return
+    } else if (k === 'KeyX') auto()
     else if (k === 'KeyH') reveal()
     else if (k === 'KeyM') sound.toggle(d)
     else if (driveKeys.includes(k)) {
@@ -319,8 +344,31 @@ export function hud(d: Drive, sound: Soundtrack) {
     $('#past').setAttribute('d', past)
   }
   const tach = document.querySelectorAll('#tach i')
+  const elCache = new Map<string, HTMLElement>()
+  const cached = (s: string) => {
+    let el = elCache.get(s)
+    if (!el) {
+      el = $(s)
+      elCache.set(s, el)
+    }
+    return el
+  }
   const setText = (s: string, value: string) => {
-    if ($(s).textContent !== value) $(s).textContent = value
+    const el = cached(s)
+    if (el.textContent !== value) el.textContent = value
+  }
+  const eggToastEl = $('#eggToast'), eggTitleEl = $('#eggTitle'), eggSubEl = $('#eggSub')
+  let eggToastTimer = 0
+  function showEggToast(title: string, sub: string) {
+    eggTitleEl.textContent = title
+    eggSubEl.textContent = sub
+    eggToastEl.hidden = false
+    eggToastEl.classList.add('show')
+    clearTimeout(eggToastTimer)
+    eggToastTimer = window.setTimeout(() => {
+      eggToastEl.classList.remove('show')
+      eggToastEl.hidden = true
+    }, 3400)
   }
   const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
   const pace = $('#pace'), choice = $('#choice'), result = $('#call')
@@ -389,6 +437,14 @@ export function hud(d: Drive, sound: Soundtrack) {
     get weather() {
       return weather
     },
+    setWeather(index: number) {
+      weather = ((index % weathers.length) + weathers.length) % weathers.length
+      menus()
+    },
+    toggleClean() {
+      reveal()
+    },
+    showEggToast,
     avoidSpire(x: number) {
       if (!open) return
       const menu = $('#' + open + ' + section')

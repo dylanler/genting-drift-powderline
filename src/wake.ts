@@ -112,6 +112,7 @@ function spray(scene: T.Scene) {
   m.frustumCulled = false
   m.renderOrder = 2
   let cursor = 0, lastEmission = -1
+  const _drift = vec(), _p = vec()
   return {
     update(time: number) {
       if (time < lastEmission || time - lastEmission > 1.1) {
@@ -122,10 +123,10 @@ function spray(scene: T.Scene) {
     emit(from: T.Vector3, to: T.Vector3, time: number, back: number, side: T.Vector3, power: number) {
       if (power <= .001) return
       const random = () => Math.random() - .5
-      const drift = side.clone().multiplyScalar(.87 + random() * 2.9)
-      const p = from.clone().lerp(to, 1 - back)
-      origin.setXYZW(cursor, p.x, p.y, p.z, time)
-      velocity.setXYZW(cursor, drift.x + random(), .9 + random(), drift.z + random(), power)
+      _drift.copy(side).multiplyScalar(.87 + random() * 2.9)
+      _p.copy(from).lerp(to, 1 - back)
+      origin.setXYZW(cursor, _p.x, _p.y, _p.z, time)
+      velocity.setXYZW(cursor, _drift.x + random(), .9 + random(), _drift.z + random(), power)
       lastEmission = time
       cursor = (cursor + 1) % capacity
       geometry.instanceCount = Math.min(geometry.instanceCount + 1, capacity)
@@ -186,6 +187,7 @@ export function tyreWake(scene: T.Scene, car: T.Group) {
   const mist = spray(scene)
   const sparks = railSparks(scene)
   let distance = 0, time = -1, carry = 0
+  const _contact = vec(), _side = vec()
   return (d: Drive) => {
     car.updateMatrixWorld()
     sparks(d)
@@ -197,15 +199,18 @@ export function tyreWake(scene: T.Scene, car: T.Group) {
     mist.update(d.elapsed)
     if (reset) carry = 0
     for (const { last, light, sign } of streams) {
-      const contact = car.localToWorld(vec(sign * .89, .109, 1.46))
-      const side = vec(sign, 0, 0).applyQuaternion(car.quaternion)
+      _contact.set(sign * .89, .109, 1.46)
+      car.localToWorld(_contact)
+      _side.set(sign, 0, 0).applyQuaternion(car.quaternion)
       for (let i = step - carry; i <= travelled; i += step) {
         const back = 1 - i / travelled
-        mist.emit(last, contact, d.elapsed - dt * back, back, side, power)
+        mist.emit(last, _contact, d.elapsed - dt * back, back, _side, power)
       }
-      last.copy(contact)
+      last.copy(_contact)
+      const tailPt = vec(sign * .692, .784, 2.164)
+      car.localToWorld(tailPt)
       light(
-        car.localToWorld(vec(sign * .692, .784, 2.164)), d.elapsed,
+        tailPt, d.elapsed,
         clamp(d.speed * .06) * (.035 + d.drift * .38 + (d.braking ? .36 : 0)),
       )
     }
